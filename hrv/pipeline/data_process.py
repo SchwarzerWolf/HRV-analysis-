@@ -1,12 +1,13 @@
 from pathlib import Path
 
 import pandas as pd
+from pipeline.source.config import HRVConfig
 
 
 class DataImporter:
-    LOW_CLEAN = 300  # TODO вынести в конфиг
-    HIGH_CLEAN = 2000
-    TRESHHOLD_FILTER = 0.2
+    LOW_CLEAN = HRVConfig.outlier_min
+    HIGH_CLEAN = HRVConfig.outlier_max
+    TRESHHOLD_FILTER = HRVConfig.extrasystole_threshold
 
 
     def __init__(self, file_path: Path) -> None:

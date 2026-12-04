@@ -1,0 +1,29 @@
+from pathlib import Path
+
+class HRVConfigData:
+    BASE_DIR = Path(__file__).resolve().parent
+    DATA_DIR = BASE_DIR / "data"
+    OUTPUT_DIR = BASE_DIR.parent / "output"
+
+class HRVConfig:
+    outlier_min: float = 300 #
+    outlier_max: float = 2000 #
+    extrasystole_threshold: float = 0.2 #
+
+    hist_bins: tuple = [400, 1300, 50] # start, stop, step
+    m0: int = 975
+
+    bands: dict = {
+        "ulf": (0.0, 0.015),
+        "vlf": (0.015, 0.04),
+        "lf": (0.04, 0.15),
+        "hf": (0.15, 0.4),
+    }
+
+    sdnn_low: float = 70
+    sdnn_high: float = 100
+    inn_stress: float = 35
+    inn_relax: float = 30
+
+    figures_dir: str = "output"
+    reports_dir: str = "output"
