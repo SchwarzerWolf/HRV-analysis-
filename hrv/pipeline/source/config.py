@@ -1,16 +1,18 @@
 from pathlib import Path
 
+
 class HRVConfigData:
     BASE_DIR = Path(__file__).resolve().parent
     DATA_DIR = BASE_DIR / "data"
     OUTPUT_DIR = BASE_DIR.parent / "output"
 
-class HRVConfig:
-    outlier_min: float = 300 #
-    outlier_max: float = 2000 #
-    extrasystole_threshold: float = 0.2 #
 
-    hist_bins: tuple = [400, 1300, 50] # start, stop, step
+class HRVConfig:
+    outlier_min: float = 300
+    outlier_max: float = 2000
+    extrasystole_threshold: float = 0.2
+
+    hist_bins: tuple = (400, 1300, 50)  # start, stop, step
     m0: int = 975
 
     bands: dict = {

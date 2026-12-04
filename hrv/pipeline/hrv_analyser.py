@@ -1,10 +1,10 @@
 import nolds
 import numpy as np
 
-from pipeline.source.config import HRVConfig
+from hrv.pipeline.source.config import HRVConfig
 
 
-class HRVAnalyzer:
+class HRVAnalyser:
     ULF_BAND = HRVConfig.bands["ulf"]
     VLF_BAND = HRVConfig.bands["vlf"]
     LF_BAND = HRVConfig.bands["lf"]
@@ -75,7 +75,7 @@ class HRVAnalyzer:
             "dfa": nolds.dfa(y),
         }
 
-    def interpret_state(self, sdnn, stress_index) -> str:
+    def interpret_state(self, sdnn: float, stress_index: float) -> str:
         if sdnn < self.SDNN_LOW:
             state = "сниженная вариабельность"
         elif sdnn > self.SDNN_HIGH:
@@ -95,6 +95,6 @@ class HRVAnalyzer:
         metrics.update(self.calculate_geometric(data))
         metrics.update(self.calculate_spectral(data))
         metrics.update(self.calculate_nonlinear(data))
-        metrics.update(self.interpret_state(metrics["sdnn"], metrics["stress_index"]))
+        metrics["state"] = self.interpret_state(metrics["sdnn"], metrics["stress_index"])
 
         return metrics
