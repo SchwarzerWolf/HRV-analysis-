@@ -1,3 +1,5 @@
+"""HRV metrics calculation and physiological state interpretation."""
+
 import nolds
 import numpy as np
 
@@ -5,6 +7,8 @@ from hrv.pipeline.source.config import HRVConfig
 
 
 class HRVAnalyser:
+    """Calculate and interpret heart rate variability metrics."""
+
     ULF_BAND = HRVConfig.bands["ulf"]
     VLF_BAND = HRVConfig.bands["vlf"]
     LF_BAND = HRVConfig.bands["lf"]
@@ -18,6 +22,7 @@ class HRVAnalyser:
     INN_RELAX = HRVConfig.inn_relax
 
     def calculate_time_domain(self, data: list) -> dict:
+        """Calculate time-domain HRV metrics."""
         y = np.asarray(data)
         mean = np.mean(y)
         sdnn = np.std(y, ddof=1)
@@ -31,8 +36,16 @@ class HRVAnalyser:
         }
 
     def calculate_geometric(self, data: list) -> dict:
+        """Calculate geometric HRV metrics."""
         y = np.asarray(data)
-        counts, _ = np.histogram(y, bins=range(self.HIST_BINS[0], self.HIST_BINS[1], self.HIST_BINS[2]))
+        counts, _ = np.histogram(
+            y,
+            bins=range(
+                self.HIST_BINS[0],
+                self.HIST_BINS[1],
+                self.HIST_BINS[2],
+            ),
+        )
         am0 = np.max(counts) / len(y) * 100
         # m0 = 975 ??????????
         mx_dmn = np.count_nonzero(counts) * 50
@@ -45,6 +58,7 @@ class HRVAnalyser:
         }
 
     def calculate_spectral(self, data: list) -> dict:
+        """Calculate spectral HRV metrics."""
         y = np.asarray(data)
         f_data = np.fft.fft((y - y.mean()) / y.max())
         frequency = np.fft.fftfreq(len(y))
@@ -69,6 +83,7 @@ class HRVAnalyser:
         }
 
     def calculate_nonlinear(self, data: list) -> dict:
+        """Calculate nonlinear HRV metrics."""
         y = np.asarray(data)
         return {
             "hurst": nolds.hurst_rs(y),
@@ -76,6 +91,7 @@ class HRVAnalyser:
         }
 
     def interpret_state(self, sdnn: float, stress_index: float) -> str:
+        """Interpret physiological state based on HRV metrics."""
         if sdnn < self.SDNN_LOW:
             state = "сниженная вариабельность"
         elif sdnn > self.SDNN_HIGH:
@@ -90,6 +106,7 @@ class HRVAnalyser:
         return state
 
     def analyze(self, data: list) -> dict:
+        """Perform comprehensive HRV analysis and return metrics."""
         metrics = {}
         metrics.update(self.calculate_time_domain(data))
         metrics.update(self.calculate_geometric(data))

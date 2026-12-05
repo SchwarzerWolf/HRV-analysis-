@@ -1,12 +1,14 @@
+"""Main entry point for HRV analysis."""
+
 from pathlib import Path
 
 import pandas as pd
+from loguru import logger
 
 from hrv.pipeline.data_process import DataProcessor
 from hrv.pipeline.hrv_analyser import HRVAnalyser
 from hrv.pipeline.visualyse import Visualyse
 
-# Directories
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 OUTPUT_DIR = BASE_DIR.parent / "output"
@@ -15,13 +17,13 @@ SUMMARY_FILE = OUTPUT_DIR / "hrv_summary.txt"
 
 
 def main():
-
+    """Run the HRV analysis pipeline."""
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     files = sorted(DATA_DIR.glob("*.csv"))
 
     if not files:
-        print("CSV-файлы не найдены.")
+        logger.error("CSV-файлы не найдены.")
         return
 
     analyzer = HRVAnalyser()
@@ -30,9 +32,9 @@ def main():
     summary = []
 
     for file in files:
-        print(f"\n{'=' * 50}")
-        print(f"Обработка файла: {file.name}")
-        print(f"{'=' * 50}")
+        logger.info(f"\n{'=' * 50}")
+        logger.info(f"Обработка файла: {file.name}")
+        logger.info(f"{'=' * 50}")
 
         # Data preprocessing
         processor = DataProcessor()
@@ -61,8 +63,7 @@ def main():
             }
         )
 
-    # Save summary
-    with open(SUMMARY_FILE, "w", encoding="utf-8") as f:
+    with SUMMARY_FILE.open("w", encoding="utf-8") as f:
         for item in summary:
             f.write(f"\n{'=' * 50}\n")
             f.write(f"Файл: {item['file']}\n")

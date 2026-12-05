@@ -1,13 +1,20 @@
+"""Configuration parameters for HRV analysis."""
+
 from pathlib import Path
+from typing import ClassVar
 
 
 class HRVConfigData:
+    """Define project directories and data paths."""
+
     BASE_DIR = Path(__file__).resolve().parent
     DATA_DIR = BASE_DIR / "data"
     OUTPUT_DIR = BASE_DIR.parent / "output"
 
 
 class HRVConfig:
+    """Configuration parameters for HRV analysis."""
+
     outlier_min: float = 300
     outlier_max: float = 2000
     extrasystole_threshold: float = 0.2
@@ -15,7 +22,7 @@ class HRVConfig:
     hist_bins: tuple = (400, 1300, 50)  # start, stop, step
     m0: int = 975
 
-    bands: dict = {
+    bands: ClassVar[dict] = {
         "ulf": (0.0, 0.015),
         "vlf": (0.015, 0.04),
         "lf": (0.04, 0.15),
