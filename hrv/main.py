@@ -19,26 +19,21 @@ SUMMARY_FILE = OUTPUT_DIR / "hrv_summary.txt"
 def main():
     """Run the HRV analysis pipeline."""
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-
     files = sorted(DATA_DIR.glob("*.csv"))
-
     if not files:
         logger.error("CSV-файлы не найдены.")
         return
 
     analyzer = HRVAnalyser()
     visualizer = Visualyse(OUTPUT_DIR)
-
     summary = []
-
     for file in files:
-        logger.info(f"\n{'=' * 50}")
-        logger.info(f"Обработка файла: {file.name}")
-        logger.info(f"{'=' * 50}")
+        print(f"\n{'=' * 50}")
+        print(f"Обработка файла: {file.name}")
+        print(f"{'=' * 50}")
 
         # Data preprocessing
         processor = DataProcessor()
-
         processor.read_data(file_path=file)
         processor.cleaner_data()
         processor.filter_data()
@@ -72,17 +67,15 @@ def main():
             f.write(f"Прочитано интервалов: {item['read']}\n")
             f.write(f"Удалено выбросов: {item['read'] - item['clean']}\n")
             f.write(f"Удалено экстрасистол: {item['clean'] - item['filtered']}\n")
-
             f.write("\nПоказатели HRV:\n")
 
             for key, value in item["results"].items():
                 if key == "acf":
                     continue
-
                 f.write(f"{key}: {value}\n")
 
-    print("\nАнализ завершён.")
-    print(f"Результаты сохранены: {SUMMARY_FILE}")
+    logger.info("Анализ завершён.")
+    logger.info(f"Результаты сохранены: {SUMMARY_FILE}")
 
 
 if __name__ == "__main__":
