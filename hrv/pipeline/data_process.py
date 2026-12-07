@@ -1,10 +1,9 @@
 """Data import and preprocessing for HRV analysis."""
 
 from pathlib import Path
-from venv import logger
 
-import logging
 import pandas as pd
+from loguru import logger
 
 from .source.config import HRVConfigDataProcessor
 
@@ -25,7 +24,7 @@ class DataProcessor:
 
     def read_data(self, file_path: str | Path) -> pd.Series[float]:
         """Чтение данных из CSV файла."""
-        logging.info("Чтение данных из файла: {}", file_path)
+        logger.info("Чтение данных из файла: {}", file_path)
         raw = pd.read_csv(file_path, header=None)[0]
         self.raw_data = raw
         return raw

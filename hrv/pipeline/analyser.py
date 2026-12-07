@@ -105,7 +105,7 @@ class HRVAnalyser:
             state += ", расслабление"
         return state
 
-    def analyze(self, data: list) -> dict:
+    def analyse(self, data: list) -> dict:
         """Perform comprehensive HRV analysis and return metrics."""
         metrics = {}
         metrics.update(self.calculate_time_domain(data))
