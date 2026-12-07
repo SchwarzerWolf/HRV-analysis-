@@ -47,12 +47,12 @@ class HRVAnalyser:
             ),
         )
         am0 = np.max(counts) / len(y) * 100
-        # m0 = 975 ??????????
+        m0 = self.MO
         mx_dmn = np.count_nonzero(counts) * 50
-        stress_index = am0 / (2 * self.MO * mx_dmn) * 1000000
+        stress_index = am0 / (2 * m0 * mx_dmn) * 1000000
         return {
             "am0": am0,
-            "m0": self.MO,
+            "m0": m0,
             "mx_dmn": mx_dmn,
             "stress_index": stress_index,
         }

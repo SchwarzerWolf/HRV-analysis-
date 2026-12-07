@@ -15,6 +15,9 @@ class HRVConfigDataProcessor:
 class HRVConfigPlot:
     """Configuration parameters for HRV plotting."""
 
+    plot_histogram_figure_xy: tuple = (20, 8)
+    plot_autocorrelation_figure_xy: tuple = (20, 8)
+
 
 class HRVConfigData:
     """Define project directories and data paths."""
@@ -31,9 +34,8 @@ class HRVConfig:
     outlier_max: float = 2000
     extrasystole_treshold: float = 0.2
 
-    hist_bins: tuple = (400, 1300, 50)  # start, stop, step
     m0: int = 975
-
+    hist_bins: tuple = (400, 1300, 50)  # start, stop, step
     bands: ClassVar[dict] = {
         "ulf": (0.0, 0.015),
         "vlf": (0.015, 0.04),

@@ -2,80 +2,45 @@
 
 from pathlib import Path
 
-import pandas as pd
 from loguru import logger
 
 from hrv.pipeline.analyser import HRVAnalyser
 from hrv.pipeline.data_process import DataProcessor
+from hrv.pipeline.process_pipe import HRVPipeline
+from hrv.pipeline.report import SummaryWriter
 from hrv.pipeline.visualyse import Visualyse
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 OUTPUT_DIR = BASE_DIR.parent / "output"
-
 SUMMARY_FILE = OUTPUT_DIR / "hrv_summary.txt"
 
 
-def main():
+def build_pipeline() -> HRVPipeline:
+    """Собирает пайплайн из зависимостей."""
+    return HRVPipeline(
+        processor=DataProcessor(),
+        analyser=HRVAnalyser(),
+        visualizer=Visualyse(str(OUTPUT_DIR)),
+    )
+
+
+def main() -> None:
     """Run the HRV analysis pipeline."""
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
     files = sorted(DATA_DIR.glob("*.csv"))
     if not files:
-        logger.error("CSV-файлы не найдены.")
+        logger.error("CSV-файлы не найдены в {}", DATA_DIR)
         return
 
-    analyzer = HRVAnalyser()
-    visualizer = Visualyse(OUTPUT_DIR)
-    summary = []
-    for file in files:
-        print(f"\n{'=' * 50}")
-        print(f"Обработка файла: {file.name}")
-        print(f"{'=' * 50}")
+    reports = build_pipeline().run(files)
+    if not reports:
+        logger.warning("Ни один файл не удалось обработать.")
+        return
 
-        # Data preprocessing
-        processor = DataProcessor()
-        processor.read_data(file_path=file)
-        processor.clean_data()
-        processor.filter_data()
-
-        data = pd.Series(processor.filtered)
-        processor.series = data
-
-        # HRV analysis
-        result = analyzer.analyze(data)
-
-        # Visualization
-        visualizer.plot_all(data, file.stem, result)
-
-        # Collect results
-        summary.append(
-            {
-                "file": file.name,
-                "read": len(processor.raw_data),
-                "clean": len(processor.clean),
-                "filtered": len(processor.filtered),
-                "results": result,
-            }
-        )
-
-    with SUMMARY_FILE.open("w", encoding="utf-8") as f:
-        for item in summary:
-            f.write(f"\n{'=' * 50}\n")
-            f.write(f"Файл: {item['file']}\n")
-            f.write(f"{'=' * 50}\n")
-
-            f.write(f"Прочитано интервалов: {item['read']}\n")
-            f.write(f"Удалено выбросов: {item['read'] - item['clean']}\n")
-            f.write(f"Удалено экстрасистол: {item['clean'] - item['filtered']}\n")
-            f.write("\nПоказатели HRV:\n")
-
-            for key, value in item["results"].items():
-                if key == "acf":
-                    continue
-                f.write(f"{key}: {value}\n")
-
-    logger.info("Анализ завершён.")
-    logger.info(f"Результаты сохранены: {SUMMARY_FILE}")
+    SummaryWriter(SUMMARY_FILE).write(reports)
+    logger.info("Анализ завершён: обработано {} из {}", len(reports), len(files))
 
 
 if __name__ == "__main__":

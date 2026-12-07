@@ -9,7 +9,7 @@ from loguru import logger
 from matplotlib.patches import Ellipse
 from scipy.interpolate import CubicSpline
 
-from hrv.pipeline.source.config import HRVConfig
+from hrv.pipeline.source.config import HRVConfig, HRVConfigPlot
 
 now = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 
@@ -18,6 +18,7 @@ class Visualyse:
     """построение графиков."""
 
     HIST_BINS = HRVConfig.hist_bins
+    HIST_FIGURE_XY = HRVConfigPlot.plot_histogram_figure_xy
 
     def __init__(self, output_dir: str):
         """Initialize the Visualyse class with the output directory."""
@@ -33,7 +34,7 @@ class Visualyse:
 
     def plot_histogram(self, data: list, subject: str) -> None:
         """Plot histogram of HRV data."""
-        plt.figure(figsize=(20, 8))
+        plt.figure(figsize=(self.HIST_FIGURE_XY[0], self.HIST_FIGURE_XY[1]))
         plt.hist(data, bins=range(self.HIST_BINS[0], self.HIST_BINS[1], self.HIST_BINS[2]))
         self.save(f"hrv_hist_{subject}_{now}.png")
 
