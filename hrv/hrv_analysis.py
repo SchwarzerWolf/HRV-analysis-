@@ -1,243 +1,547 @@
-import pandas as pd
-import numpy as np
-import math
+"""Анализ вариабельности сердечного ритма HRV по рядам RR-интервалов."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
 import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.patches import Ellipse
-from scipy.interpolate import CubicSpline
 import nolds
+import numpy as np
+import pandas as pd
+from matplotlib.patches import Ellipse
+from numpy.typing import NDArray
+from scipy.interpolate import CubicSpline
 
-files = [
-    "./hrv/data/subject_01.csv",
-    "./hrv/data/subject_02.csv",
-    "./hrv/data/subject_03.csv",
-    "./hrv/data/subject_04.csv",
-]
+FloatArray = NDArray[np.float64]
 
-names = []
-means = []
-sdnns = []
-rmssds = []
-stress = []
-lfhf = []
-hurst = []
-states = []
+MIN_RR_INTERVAL_MS: float = 300.0
+MAX_RR_INTERVAL_MS: float = 2000.0
+MAX_EXTRASISTOLE_REL_DIFF: float = 0.2
+MIN_SERIES_LENGTH: int = 2
 
-for f in files:
-    print("=====", f, "=====")
-    try:
-        raw = pd.read_csv(f, header=None)[0]
-    except:
-        print("Не удалось прочитать файл", f)
-        continue
-    print("Прочитано интервалов: ", raw.size)
+HISTOGRAM_BINS: list[float] = [float(value) for value in range(400, 1351, 50)]
+HISTOGRAM_BIN_WIDTH: int = 50
+STRESS_INDEX_SCALE: float = 1_000_000.0
 
-    clean = []
-    for v in raw:
-        if v >= 300 and v <= 2000:
-            clean.append(v)
-    print("Удалено выбросов: ", raw.size - len(clean))
+MAX_ACF_LAG: int = 128
 
-    filtered = [clean[0]]
-    for i in range(1, len(clean)):
-        if abs(clean[i] - filtered[-1]) / filtered[-1] < 0.2:
-            filtered.append(clean[i])
-    print("Удалено экстрасистол: ", len(clean) - len(filtered))
+SCATTER_LIMIT_MIN: float = 400.0
+SCATTER_LIMIT_MAX: float = 1300.0
+SCATTER_ELLIPSE_CENTER: tuple[float, float] = (975.0, 975.0)
+SCATTER_ELLIPSE_WIDTH: float = 300.0
+SCATTER_ELLIPSE_HEIGHT: float = 110.0
+SCATTER_ELLIPSE_ANGLE: float = 45.0
 
-    raw_data = pd.DataFrame(filtered)
+PULSOGRAM_STEP_SEC: int = 3
+MIN_PULSOGRAM_POINTS: int = 3
 
-    M = raw_data[0].mean()
-    print("Среднее значение: ", np.round(M, 2))
+HF_MIN_FREQ: float = 0.15
+HF_MAX_FREQ: float = 0.4
+LF_MIN_FREQ: float = 0.04
+LF_MAX_FREQ: float = 0.15
+VLF_MIN_FREQ: float = 0.015
+VLF_MAX_FREQ: float = 0.04
+ULF_MIN_FREQ: float = 0.0
+ULF_MAX_FREQ: float = 0.015
 
-    SDNN = 0
-    for i in raw_data[0]:
-        SDNN += math.pow(i - M, 2)
+SDNN_LOW_THRESHOLD: float = 70.0
+SDNN_NORMAL_THRESHOLD: float = 100.0
+STRESS_LOW_THRESHOLD: float = 30.0
+STRESS_HIGH_THRESHOLD: float = 35.0
 
-    SDNN = math.sqrt(SDNN / (raw_data[0].size - 1))
-    print("Среднеквадратическое отклонение SDNN: ", np.round(SDNN, 2))
+INPUT_DIR: Path = Path("hrv/data")
+OUTPUT_DIR: Path = Path("output")
 
-    CV = SDNN / M * 100
-    print("Коэффициент вариации: ", np.round(CV, 2), "%")
 
-    RMSSD = 0
-    for i in range(raw_data[0].size - 1):
-        RMSSD += math.pow(raw_data[0][i] - raw_data[0][i + 1], 2)
+class RRSeries:
+    """Ряд RR-интервалов с фильтрацией и расчётом показателей HRV."""
 
-    RMSSD = math.sqrt(RMSSD / (raw_data[0].size - 1))
-    print("среднеквадратическая разностная характеристика RMSSD: ", np.round(RMSSD, 2))
+    def __init__(self, subject: str, raw_series: FloatArray) -> None:
+        """Инициализирует ряд RR-интервалов и выполняет его фильтрацию.
 
+        Args:
+            subject: Идентификатор обследуемого (имя файла без расширения).
+            raw_series: Исходный массив RR-интервалов.
+        """
+        self.subject = subject
+        self.raw_series = raw_series
+        filtered_by_minmax, self.removed_minmax = self._filter_raw_data(raw_series)
+        self.filtered_rr, self.removed_extrasystoles = self._filter_by_extrasystoles(
+            filtered_by_minmax,
+        )
+
+    @classmethod
+    def from_file(cls, file_path: Path) -> RRSeries:
+        """Загружает ряд RR-интервалов из файла.
+
+        Args:
+            file_path: Путь к файлу с RR-интервалами.
+
+        Returns:
+            Экземпляр RRSeries с загруженными и отфильтрованными данными.
+
+        Raises:
+            ValueError: Если не удалось прочитать файл.
+        """
+        try:
+            raw_column = pd.read_csv(file_path, header=None)[0]
+            raw_series = np.asarray(raw_column.to_numpy(dtype=float), dtype=np.float64)
+        except Exception as exc:
+            raise ValueError(f"Не удалось прочитать файл {file_path}: {exc}") from exc
+
+        return cls(subject=file_path.stem, raw_series=raw_series)
+
+    @staticmethod
+    def _filter_raw_data(raw_series: FloatArray) -> tuple[FloatArray, int]:
+        """Фильтрует данные по границам допустимого интервала.
+
+        Args:
+            raw_series: Исходный массив RR-интервалов.
+
+        Returns:
+            Кортеж из отфильтрованного массива и числа удалённых интервалов.
+        """
+        boundary_mask = (raw_series >= MIN_RR_INTERVAL_MS) & (raw_series <= MAX_RR_INTERVAL_MS)
+        filtered_by_minmax = raw_series[boundary_mask]
+        num_removed = int(raw_series.size - filtered_by_minmax.size)
+        return filtered_by_minmax, num_removed
+
+    @staticmethod
+    def _filter_by_extrasystoles(
+        filtered_by_minmax: FloatArray,
+    ) -> tuple[FloatArray, int]:
+        """Фильтрует данные по относительному порогу отличия соседних интервалов.
+
+        Args:
+            filtered_by_minmax: Ряд после фильтрации по границам.
+
+        Returns:
+            Кортеж из отфильтрованного массива и числа удалённых интервалов.
+        """
+        if filtered_by_minmax.size == 0:
+            return np.array([], dtype=np.float64), 0
+
+        filtered: list[float] = [float(filtered_by_minmax[0])]
+        for current in filtered_by_minmax[1:]:
+            previous = filtered[-1]
+            if abs(float(current) - previous) / previous < MAX_EXTRASISTOLE_REL_DIFF:
+                filtered.append(float(current))
+
+        filtered_rr = np.array(filtered, dtype=np.float64)
+        num_removed = int(filtered_by_minmax.size - filtered_rr.size)
+        return filtered_rr, num_removed
+
+    def count_stat(
+        self,
+    ) -> tuple[float, float, float, float, float, float, float, float]:
+        """Рассчитывает временные и статистические показатели HRV.
+
+        Returns:
+            Среднее, SDNN, CV, RMSSD, мода, амплитуда моды,
+            вариационный размах и индекс напряжения.
+
+        Raises:
+            ValueError: Если ряд содержит меньше двух интервалов.
+        """
+        if len(self.filtered_rr) < MIN_SERIES_LENGTH:
+            raise ValueError("Недостаточно интервалов для расчёта статистик")
+
+        mean_val = float(np.mean(self.filtered_rr))
+        sdnn = float(np.std(self.filtered_rr, ddof=1))
+        cv = sdnn / mean_val * 100.0
+        rmssd = float(np.sqrt(np.mean(np.diff(self.filtered_rr) ** 2)))
+
+        histogram, bin_edges = np.histogram(
+            self.filtered_rr,
+            bins=HISTOGRAM_BINS,
+        )
+        mode_bin = int(np.argmax(histogram))
+        mode = float((bin_edges[mode_bin] + bin_edges[mode_bin + 1]) / 2.0)
+        mode_amplitude = float(np.max(histogram)) / len(self.filtered_rr) * 100.0
+
+        nonzero_bins = np.flatnonzero(histogram)
+        if len(nonzero_bins) == 0:
+            variation_scope = 0.0
+        else:
+            variation_scope = float(
+                (nonzero_bins[-1] - nonzero_bins[0] + 1) * HISTOGRAM_BIN_WIDTH,
+            )
+
+        if mode == 0.0 or variation_scope == 0.0:
+            stress_idx = float(np.nan)
+        else:
+            stress_idx = mode_amplitude / (2.0 * mode * variation_scope) * STRESS_INDEX_SCALE
+
+        return (
+            round(mean_val, 2),
+            round(sdnn, 2),
+            round(cv, 2),
+            round(rmssd, 2),
+            round(mode, 2),
+            round(mode_amplitude, 4),
+            round(variation_scope, 2),
+            round(stress_idx, 2),
+        )
+
+    def count_acf(self) -> FloatArray:
+        """Рассчитывает автокорреляционную функцию RR-ряда.
+
+        Returns:
+            Массив значений автокорреляции.
+        """
+        centered_rr = self.filtered_rr - np.mean(self.filtered_rr)
+        denominator = float(np.sum(centered_rr**2))
+
+        if denominator == 0.0:
+            return np.full(
+                min(len(self.filtered_rr), MAX_ACF_LAG + 1),
+                np.nan,
+                dtype=np.float64,
+            )
+
+        acf = (
+            np.correlate(centered_rr, centered_rr, mode="full")[len(centered_rr) - 1 :]
+            / denominator
+        )
+        return np.asarray(acf, dtype=np.float64)
+
+    def compute_fft_power(self) -> tuple[FloatArray, FloatArray]:
+        """Вычисляет частоты и спектр мощности нормализованного RR-ряда.
+
+        Returns:
+            Кортеж из массива частот и массива мощности спектра.
+        """
+        normalized_rr = (self.filtered_rr - np.mean(self.filtered_rr)) / np.max(
+            self.filtered_rr,
+        )
+        fft_data = np.fft.fft(normalized_rr)
+        frequencies = np.asarray(np.fft.fftfreq(len(self.filtered_rr)), dtype=np.float64)
+        power = np.asarray(np.abs(fft_data) ** 2, dtype=np.float64)
+        return frequencies, power
+
+    def count_spectrum(
+        self,
+    ) -> tuple[float, float, float, float, float, float, float]:
+        """Рассчитывает спектральные характеристики RR-ряда.
+
+        Returns:
+            Доли HF, LF, VLF, ULF, индекс централизации,
+            индекс вагосимпатического взаимодействия (LF/HF)
+            и индекс активации подкорковых нервных центров.
+        """
+        frequencies, power = self.compute_fft_power()
+
+        hf = float(np.sum(power[(frequencies >= HF_MIN_FREQ) & (frequencies < HF_MAX_FREQ)]))
+        lf = float(np.sum(power[(frequencies >= LF_MIN_FREQ) & (frequencies < LF_MAX_FREQ)]))
+        vlf = float(
+            np.sum(power[(frequencies >= VLF_MIN_FREQ) & (frequencies < VLF_MAX_FREQ)]),
+        )
+        ulf = float(
+            np.sum(power[(frequencies >= ULF_MIN_FREQ) & (frequencies <= ULF_MAX_FREQ)]),
+        )
+
+        total = hf + lf + vlf + ulf
+        if total == 0.0:
+            nan = float(np.nan)
+            return (nan, nan, nan, nan, nan, nan, nan)
+
+        hf_ratio = hf / total
+        lf_ratio = lf / total
+        vlf_ratio = vlf / total
+        ulf_ratio = ulf / total
+
+        centralization_index = (vlf + lf) / hf if hf != 0.0 else float(np.nan)
+        lfhf = lf / hf if hf != 0.0 else float(np.nan)
+        subcortical_activation = lf / vlf if vlf != 0.0 else float(np.nan)
+
+        return (
+            round(hf_ratio, 2),
+            round(lf_ratio, 2),
+            round(vlf_ratio, 2),
+            round(ulf_ratio, 2),
+            round(centralization_index, 2),
+            round(lfhf, 2),
+            round(subcortical_activation, 2),
+        )
+
+    def count_nonlinear(self) -> tuple[float, float]:
+        """Рассчитывает нелинейные характеристики RR-ряда.
+
+        Returns:
+            Индекс Херста и показатель DFA.
+        """
+        hurst_index = float(nolds.hurst_rs(self.filtered_rr))
+        fluctuation = float(nolds.dfa(self.filtered_rr))
+        return round(hurst_index, 2), round(fluctuation, 2)
+
+    @staticmethod
+    def define_state(sdnn: float, stress_idx: float) -> str:
+        """Определяет состояние по SDNN и индексу напряжения.
+
+        Args:
+            sdnn: Среднеквадратическое отклонение RR-интервалов.
+            stress_idx: Индекс напряжения регуляторных систем.
+
+        Returns:
+            Текстовая характеристика состояния.
+        """
+        if sdnn < SDNN_LOW_THRESHOLD:
+            state = "сниженная вариабельность"
+        elif sdnn < SDNN_NORMAL_THRESHOLD:
+            state = "нормальная вариабельность"
+        else:
+            state = "повышенная вариабельность"
+
+        if stress_idx > STRESS_HIGH_THRESHOLD:
+            state += ", напряжение"
+        elif stress_idx < STRESS_LOW_THRESHOLD:
+            state += ", расслабление"
+
+        return state
+
+
+def plot_histogram(filtered_rr: FloatArray, file_name: str) -> None:
+    """Строит и сохраняет гистограмму распределения RR-интервалов.
+
+    Args:
+        filtered_rr: Данные после фильтрации.
+        file_name: Имя файла для сохранения графика.
+    """
     plt.figure(figsize=(20, 8))
-    data = plt.hist(raw_data[0], bins=range(400, 1300, 50))
-    plt.savefig("output/hrv_hist_" + f[-14:-4] + ".png")
+    plt.hist(filtered_rr, bins=HISTOGRAM_BINS)
+    plt.savefig(OUTPUT_DIR / f"hrv_hist_{file_name}.png")
     plt.close()
 
-    Am0 = max(data[0]) / raw_data[0].size * 100
-    print("Амплитуда моды: ", np.round(Am0, 4))
 
-    M0 = (950 + 1000) / 2.0
-    print("Мода: ", M0)
+def plot_acf(acf: FloatArray, file_name: str) -> None:
+    """Строит и сохраняет график автокорреляционной функции.
 
-    MxDMn = 0
-
-    for interval in data[0]:
-        if interval != 0:
-            MxDMn += 50
-
-    print("Вариационный размах: ", np.round(MxDMn, 2))
-
-    IN = Am0 / (2 * M0 * MxDMn) * 1000000
-    print("Индекс напряжения регуляторных систем: ", np.round(IN, 2))
-
-    fig, ax = plt.subplots(1, figsize=(60, 30))
-    x = raw_data[0] - raw_data[0].mean()
-    acf = np.correlate(x, x, mode="full")[x.size - 1 :] / np.sum(x**2)
-    ax.stem(range(129), acf[:129])
-    plt.savefig("output/hrv_acf_" + f[-14:-4] + ".png")
+    Args:
+        acf: Массив значений автокорреляции.
+        file_name: Имя файла для сохранения графика.
+    """
+    plt.figure(figsize=(60, 30))
+    lags = np.arange(min(MAX_ACF_LAG + 1, len(acf)))
+    plt.stem(lags, acf[: len(lags)])
+    plt.savefig(OUTPUT_DIR / f"hrv_acf_{file_name}.png")
     plt.close()
-    print("Автокорреляция, сдвиг 1: ", np.round(acf[1], 2))
 
-    x_data = raw_data.iloc[:299]
-    y_data = raw_data.iloc[1:300]
+
+def plot_scatter(filtered_rr: FloatArray, file_name: str) -> None:
+    """Строит и сохраняет скаттер плот RR-интервалов.
+
+    Args:
+        filtered_rr: Данные после фильтрации.
+        file_name: Имя файла для сохранения графика.
+    """
+    x_data = filtered_rr[:-1]
+    y_data = filtered_rr[1:]
 
     plt.figure(figsize=(20, 8))
-    plt.xlim(400, 1300)
-    plt.ylim(400, 1300)
+    plt.xlim(SCATTER_LIMIT_MIN, SCATTER_LIMIT_MAX)
+    plt.ylim(SCATTER_LIMIT_MIN, SCATTER_LIMIT_MAX)
     plt.scatter(x_data, y_data)
-
-    x1 = range(400, 1300, 1)
-    y1 = range(400, 1300, 1)
-    plt.plot(x1, y1)
-
-    ax = plt.gca()
-
-    center = np.array([975, 975])
-
-    ellipse = Ellipse(
-        xy=center, width=300, height=110, edgecolor="r", fc="None", ls="solid", lw=3, angle=45
+    plt.plot(
+        [SCATTER_LIMIT_MIN, SCATTER_LIMIT_MAX],
+        [SCATTER_LIMIT_MIN, SCATTER_LIMIT_MAX],
     )
 
+    ax = plt.gca()
+    ellipse = Ellipse(
+        xy=SCATTER_ELLIPSE_CENTER,
+        width=SCATTER_ELLIPSE_WIDTH,
+        height=SCATTER_ELLIPSE_HEIGHT,
+        edgecolor="r",
+        fc="None",
+        ls="solid",
+        lw=3,
+        angle=SCATTER_ELLIPSE_ANGLE,
+    )
     ax.add_patch(ellipse)
-    plt.savefig("output/hrv_scatter_" + f[-14:-4] + ".png")
+
+    plt.savefig(OUTPUT_DIR / f"hrv_scatter_{file_name}.png")
     plt.close()
 
-    y = raw_data[0]
 
-    x = []
-    currentTimeStamp = 0
+def plot_rhythmogram(filtered_rr: FloatArray, file_name: str) -> None:
+    """Строит и сохраняет кардиоритмограмму.
 
-    for record in y:
-        x.append(currentTimeStamp / 1000)
-        currentTimeStamp += record
+    Args:
+        filtered_rr: Данные после фильтрации.
+        file_name: Имя файла для сохранения графика.
+    """
+    timestamps = np.cumsum(np.insert(filtered_rr[:-1], 0, 0.0)) / 1000.0
 
     plt.figure(figsize=(20, 8))
-    plt.scatter(x, y)
-    plt.plot(x, y)
+    plt.scatter(timestamps, filtered_rr)
+    plt.plot(timestamps, filtered_rr)
     plt.title("Кардиоритмограмма")
-    plt.savefig("output/hrv_rhythmogram_" + f[-14:-4] + ".png")
+    plt.savefig(OUTPUT_DIR / f"hrv_rhythmogram_{file_name}.png")
     plt.close()
 
-    xnew = np.arange(0, x[len(x) - 1], 3)
 
-    f2 = CubicSpline(x, y)
-    ynew = f2(xnew)
+def plot_pulsogram(filtered_rr: FloatArray, file_name: str) -> None:
+    """Строит и сохраняет пульсограмму.
+
+    Args:
+        filtered_rr: Данные после фильтрации.
+        file_name: Имя файла для сохранения графика.
+    """
+    if len(filtered_rr) < MIN_PULSOGRAM_POINTS:
+        return
+
+    timestamps = np.cumsum(np.insert(filtered_rr[:-1], 0, 0.0)) / 1000.0
+    spline = CubicSpline(timestamps, filtered_rr)
+    new_timestamps = np.arange(0, timestamps[-1], PULSOGRAM_STEP_SEC)
+    new_values = spline(new_timestamps)
 
     plt.figure(figsize=(20, 8))
-    plt.plot(xnew, ynew)
-    plt.scatter(xnew, ynew)
+    plt.plot(new_timestamps, new_values)
+    plt.scatter(new_timestamps, new_values)
     plt.title("Пульсограмма")
-    plt.savefig("output/hrv_pulsogram_" + f[-14:-4] + ".png")
+    plt.savefig(OUTPUT_DIR / f"hrv_pulsogram_{file_name}.png")
     plt.close()
 
-    fData = np.fft.fft((y - y.mean()) / y.max())
-    frequancy = np.fft.fftfreq(y.shape[-1])
 
-    cuttedData = frequancy[0 : len(frequancy) // 2]
-    fDataFiltered = fData[0 : len(fData) // 2]
+def plot_spectrum(series: RRSeries) -> None:
+    """Строит и сохраняет спектр мощности RR-ряда.
 
-    fDataNormalised = 2 * np.abs(np.power(fDataFiltered, 2))
+    Args:
+        series: Объект ряда RR-интервалов.
+    """
+    frequencies, power = series.compute_fft_power()
+    half_length = len(series.filtered_rr) // 2
 
     plt.figure(figsize=(20, 8))
-    plt.plot(cuttedData, fDataNormalised)
-    plt.savefig("output/hrv_spectrum_" + f[-14:-4] + ".png")
+    plt.plot(frequencies[:half_length], 2.0 * power[:half_length])
+    plt.savefig(OUTPUT_DIR / f"hrv_spectrum_{series.subject}.png")
     plt.close()
 
-    data = np.abs(np.power(fData, 2))
 
-    hf = 0
-    for i in range(0, len(frequancy)):
-        if frequancy[i] >= 0.15 and frequancy[i] < 0.4:
-            hf += data[i]
+def save_plots(series: RRSeries, acf: FloatArray) -> None:
+    """Сохраняет все графики для обработанного ряда RR-интервалов.
 
-    lf = 0
-    for i in range(0, len(frequancy)):
-        if frequancy[i] >= 0.04 and frequancy[i] < 0.15:
-            lf += data[i]
+    Args:
+        series: Объект ряда RR-интервалов.
+        acf: Массив значений автокорреляции.
+    """
+    plot_histogram(series.filtered_rr, series.subject)
+    plot_acf(acf, series.subject)
+    plot_scatter(series.filtered_rr, series.subject)
+    plot_rhythmogram(series.filtered_rr, series.subject)
+    plot_pulsogram(series.filtered_rr, series.subject)
+    plot_spectrum(series)
 
-    vlf = 0
-    for i in range(0, len(frequancy)):
-        if frequancy[i] >= 0.015 and frequancy[i] < 0.04:
-            vlf += data[i]
 
-    ulf = 0
-    for i in range(0, len(frequancy)):
-        if frequancy[i] >= 0 and frequancy[i] <= 0.015:
-            ulf += data[i]
+def process_file(file_path: Path) -> dict[str, object] | None:
+    """Обрабатывает один файл с RR-интервалами.
 
-    all = hf + lf + vlf + ulf
-    print(np.round(all, 2))
+    Args:
+        file_path: Путь к исходному файлу.
 
-    print("Высокочастотный диапазон: ", np.round(hf / all, 2))
-    print("Низкочастотный диапазон: ", np.round(lf / all, 2))
-    print("Очень низкочастотный диапазон: ", np.round(vlf / all, 2))
-    print("Ультра низкочастотный компонент: ", np.round(ulf / all, 2))
+    Returns:
+        Словарь с рассчитанными показателями или None,
+        если обработка файла невозможна.
+    """
+    print("=====", file_path, "=====")
 
-    print("Индекс централизации: ", np.round((vlf + lf) / hf, 2))
-    print("Индекс вагосимпатического взаимодействия: ", np.round(lf / hf, 2))
-    print("Индекс активации подкорковых нервных центров: ", np.round(lf / vlf, 2))
+    try:
+        series = RRSeries.from_file(file_path)
 
-    herstIndex = nolds.hurst_rs(raw_data[0])
-    print("Индекс Херста: ", np.round(herstIndex, 2))
+        print("Прочитано интервалов:", series.raw_series.size)
+        print("Удалено выбросов:", series.removed_minmax)
+        print("Удалено экстрасистол:", series.removed_extrasystoles)
 
-    fluctuation = nolds.dfa(raw_data[0])
+        if len(series.filtered_rr) < MIN_SERIES_LENGTH:
+            print("Недостаточно данных после фильтрации.")
+            return None
 
-    print("Показатель флуктуации a", np.round(fluctuation, 2))
+        (
+            mean_val,
+            sdnn,
+            cv,
+            rmssd,
+            mode,
+            mode_amplitude,
+            variation_scope,
+            stress_idx,
+        ) = series.count_stat()
 
-    if SDNN < 70:
-        state = "сниженная вариабельность"
-    elif SDNN < 100:
-        state = "нормальная вариабельность"
-    else:
-        state = "повышенная вариабельность"
+        print("Среднее значение:", mean_val)
+        print("Среднеквадратическое отклонение SDNN:", sdnn)
+        print("Коэффициент вариации:", cv, "%")
+        print("Среднеквадратическая разностная характеристика RMSSD:", rmssd)
+        print("Амплитуда моды:", mode_amplitude)
+        print("Мода:", mode)
+        print("Вариационный размах:", variation_scope)
+        print("Индекс напряжения регуляторных систем:", stress_idx)
 
-    if IN > 35:
-        state = state + ", напряжение"
-    elif IN < 30:
-        state = state + ", расслабление"
-    print("Состояние: ", state)
+        acf = series.count_acf()
+        print("Автокорреляция, сдвиг 1:", round(float(acf[1]), 2))
 
-    names.append(f[-14:-4])
-    means.append(np.round(M, 2))
-    sdnns.append(np.round(SDNN, 2))
-    rmssds.append(np.round(RMSSD, 2))
-    stress.append(np.round(IN, 2))
-    lfhf.append(np.round(lf / hf, 2))
-    hurst.append(np.round(herstIndex, 2))
-    states.append(state)
+        save_plots(series, acf)
 
-summary = pd.DataFrame(
-    {
-        "subject": names,
-        "mean": means,
-        "sdnn": sdnns,
-        "rmssd": rmssds,
-        "stress_index": stress,
-        "lf_hf": lfhf,
-        "hurst": hurst,
-        "state": states,
-    }
-)
-summary.to_csv("output/hrv_summary.csv", index=False)
-print("=====  Сводка  =====")
-print(summary.to_string())
+        (
+            hf,
+            lf,
+            vlf,
+            ulf,
+            centralization_index,
+            lfhf_value,
+            subcortical_activation,
+        ) = series.count_spectrum()
+
+        print("Высокочастотный диапазон:", hf)
+        print("Низкочастотный диапазон:", lf)
+        print("Очень низкочастотный диапазон:", vlf)
+        print("Ультра низкочастотный компонент:", ulf)
+        print("Индекс централизации:", centralization_index)
+        print("Индекс вагосимпатического взаимодействия:", lfhf_value)
+        print("Индекс активации подкорковых нервных центров:", subcortical_activation)
+
+        hurst_index, fluctuation = series.count_nonlinear()
+        print("Индекс Херста:", hurst_index)
+        print("Показатель флуктуации DFA:", fluctuation)
+
+        state = RRSeries.define_state(sdnn, stress_idx)
+        print("Состояние:", state)
+
+        return {
+            "subject": series.subject,
+            "mean": mean_val,
+            "sdnn": sdnn,
+            "rmssd": rmssd,
+            "stress_index": stress_idx,
+            "lf_hf": lfhf_value,
+            "hurst": hurst_index,
+            "state": state,
+        }
+
+    except Exception as exc:
+        print(f"Ошибка обработки файла {file_path}: {exc}")
+        return None
+
+
+def main() -> None:
+    """Запускает обработку всех файлов и сохраняет сводную таблицу."""
+    matplotlib.use("Agg")
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    files = sorted(INPUT_DIR.glob("*.csv"))
+    results: list[dict[str, object]] = []
+
+    for file_path in files:
+        result = process_file(file_path)
+        if result is not None:
+            results.append(result)
+
+    summary = pd.DataFrame(results)
+    summary.to_csv(OUTPUT_DIR / "hrv_summary.csv", index=False)
+
+    print("===== Сводка =====")
+    print(summary.to_string(index=False))
+
+
+if __name__ == "__main__":
+    main()
