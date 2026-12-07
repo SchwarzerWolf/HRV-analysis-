@@ -298,15 +298,10 @@ def plot_pulsogram(
     Args:
         filtered_rr: данные после фильтрации
         file_name: имя файла для сохранения графика
-
-    Raises:
-        ValueError: Если недостаточно точек
     """
 
     timestamps = np.cumsum(np.insert(filtered_rr[:-1], 0, 0)) / 1000
 
-    if len(filtered_rr) < 3:
-        return
 
     spline = CubicSpline(timestamps, filtered_rr)
 
