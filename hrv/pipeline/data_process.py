@@ -1,53 +1,63 @@
 """Data import and preprocessing for HRV analysis."""
 
-from typing import Any
+from pathlib import Path
+from venv import logger
 
+import logging
 import pandas as pd
-from pandas import Series
 
-from hrv.pipeline.source.config import HRVConfig
+from .source.config import HRVConfigDataProcessor
 
 
 class DataProcessor:
-    """Import, clean, and preprocess HRV interval data."""
+    """Импорт, очистка и предварительная обработка данных HRV."""
 
-    LOW_CLEAN = HRVConfig.outlier_min
-    HIGH_CLEAN = HRVConfig.outlier_max
-    TRESHHOLD_FILTER = HRVConfig.extrasystole_threshold
+    LOW_CLEAN = HRVConfigDataProcessor.outlier_min
+    HIGH_CLEAN = HRVConfigDataProcessor.outlier_max
+    THRESHOLD_FILTER = HRVConfigDataProcessor.extrasystole_treshold
 
     def __init__(self) -> None:
-        """Initialize the data processor."""
-        self.raw_data = None
-        self.clean = None
-        self.filtered = None
-        self.series = None
+        """Инициализация обработчика данных с пустым состоянием."""
+        self.raw_data = pd.Series(dtype=float)
+        self.clean: list[float] = []
+        self.filtered: list[float] = []
+        self.series: pd.Series[float] = pd.Series(dtype=float)
 
-    def read_data(self, file_path: str) -> Series[Any]:
+    def read_data(self, file_path: str | Path) -> pd.Series[float]:
         """Чтение данных из CSV файла."""
-        print(f"Чтение данных из файла: {file_path}")
-        self.raw_data = pd.read_csv(file_path, header=None)[0]
-        return self.raw_data
+        logging.info("Чтение данных из файла: {}", file_path)
+        raw = pd.read_csv(file_path, header=None)[0]
+        self.raw_data = raw
+        return raw
 
-    def cleaner_data(self) -> Any:
+    def clean_data(self) -> list[float]:
         """Очистка данных от выбросов."""
+        if self.raw_data.empty:
+            msg = "Нет исходных данных: сначала вызовите read_data()."
+            raise ValueError(msg)
         self.clean = [v for v in self.raw_data if self.LOW_CLEAN <= v <= self.HIGH_CLEAN]
         return self.clean
 
-    def filter_data(self) -> Any:
+    def cleaner_data(self) -> list[float]:
+        """Алиас для совместимости с main.py (deprecated)."""
+        return self.clean_data()
+
+    def filter_data(self) -> list[float]:
         """Фильтрация экстрасистол."""
+        if not self.clean:
+            msg = "После очистки не осталось данных для фильтрации."
+            raise ValueError(msg)
         filtered = [self.clean[0]]
-
-        for i in self.clean[1:]:
-            if abs(i - filtered[-1]) / filtered[-1] < self.TRESHHOLD_FILTER:
-                filtered.append(i)
-
+        for interval in self.clean[1:]:
+            if abs(interval - filtered[-1]) / filtered[-1] < self.THRESHOLD_FILTER:
+                filtered.append(interval)
         self.filtered = filtered
         return filtered
 
-    def prepare(self) -> Series[Any]:
-        """Подготовка данных к анализу."""
-        self.read_data()
-        self.cleaner_data()
+    def prepare(self, file_path: str | Path) -> pd.Series[float]:
+        """Подготовка данных к анализу: чтение, очистка, фильтрация."""
+        self.read_data(file_path)
+        self.clean_data()
         self.filter_data()
-        self.series = Series(self.filtered)
+        self.series = pd.Series(self.filtered, dtype=float)
         return self.series

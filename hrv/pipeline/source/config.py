@@ -4,6 +4,18 @@ from pathlib import Path
 from typing import ClassVar
 
 
+class HRVConfigDataProcessor:
+    """Configuration parameters for HRV data processing."""
+
+    outlier_min: float = 300
+    outlier_max: float = 2000
+    extrasystole_treshold: float = 0.2
+
+
+class HRVConfigPlot:
+    """Configuration parameters for HRV plotting."""
+
+
 class HRVConfigData:
     """Define project directories and data paths."""
 
@@ -17,7 +29,7 @@ class HRVConfig:
 
     outlier_min: float = 300
     outlier_max: float = 2000
-    extrasystole_threshold: float = 0.2
+    extrasystole_treshold: float = 0.2
 
     hist_bins: tuple = (400, 1300, 50)  # start, stop, step
     m0: int = 975

@@ -5,8 +5,8 @@ from pathlib import Path
 import pandas as pd
 from loguru import logger
 
+from hrv.pipeline.analyser import HRVAnalyser
 from hrv.pipeline.data_process import DataProcessor
-from hrv.pipeline.hrv_analyser import HRVAnalyser
 from hrv.pipeline.visualyse import Visualyse
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -35,7 +35,7 @@ def main():
         # Data preprocessing
         processor = DataProcessor()
         processor.read_data(file_path=file)
-        processor.cleaner_data()
+        processor.clean_data()
         processor.filter_data()
 
         data = pd.Series(processor.filtered)

@@ -1,7 +1,7 @@
 """HRV analysis pipeline."""
 
-from hrv.pipeline.data_process import DataProcessor
-from hrv.pipeline.hrv_analyser import HRVAnalyser
-from hrv.pipeline.visualyse import Visualyse
+from .analyser import HRVAnalyser
+from .data_process import DataProcessor
+from .visualyse import Visualyse
 
 __all__ = ["DataProcessor", "HRVAnalyser", "Visualyse"]
